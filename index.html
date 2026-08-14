@@ -1,0 +1,722 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="color-scheme" content="light" />
+    <title>Tune Tap</title>
+    <!-- Inline so the page requests nothing: without it every load logs a favicon 404,
+         which is noise in front of the "no console errors" ship gate. A data URI is not
+         an asset file, so the zero-asset licence gate still holds. -->
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23bfe9ff'/><circle cx='12' cy='20' r='4.5' fill='%23ff7eb3'/><circle cx='22' cy='12' r='4.5' fill='%2300b8d9'/><circle cx='12' cy='20' r='1.8' fill='%23fff'/><circle cx='22' cy='12' r='1.8' fill='%23fff'/></svg>"
+    />
+    <style>
+      :root {
+        color-scheme: light;
+        --ink: #0a4a66;
+        --ink-soft: rgba(10, 74, 102, 0.72);
+        --glass: linear-gradient(160deg, rgba(255,255,255,0.92), rgba(255,255,255,0.72));
+        --glass-border: rgba(255,255,255,0.95);
+        --glass-soft: rgba(255,255,255,0.8);
+        --shadow: rgba(30, 90, 130, 0.18);
+        --overlay-bg: rgba(160, 205, 235, 0.35);
+        --toast-bg: rgba(10, 74, 102, 0.92);
+        --toast-ink: #ffffff;
+        /* Menu screens are opaque (the play field must never show through). */
+        --screen-bg: linear-gradient(180deg, #bfe9ff 0%, #d8f1ff 55%, #eaf7ff 100%);
+        --bg: #bfe9ff;
+      }
+      :root[data-theme='dark'] {
+        color-scheme: dark;
+        --ink: #e6f4ff;
+        --ink-soft: rgba(220, 240, 255, 0.78);
+        --glass: linear-gradient(160deg, rgba(24, 44, 60, 0.94), rgba(15, 32, 46, 0.86));
+        --glass-border: rgba(130, 185, 220, 0.3);
+        --glass-soft: rgba(22, 42, 58, 0.9);
+        --shadow: rgba(0, 0, 0, 0.45);
+        --overlay-bg: rgba(8, 18, 26, 0.55);
+        --toast-bg: rgba(210, 238, 255, 0.94);
+        --toast-ink: #0a4a66;
+        --screen-bg: linear-gradient(180deg, #0b1a26 0%, #0e2233 60%, #102a3e 100%);
+        --bg: #0b1a26;
+      }
+      html, body {
+        margin: 0;
+        padding: 0;
+        height: 100%;
+        overflow: hidden;
+        background: var(--bg);
+        overscroll-behavior: none;
+        touch-action: none;
+        font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+      #app { position: fixed; inset: 0; }
+      canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+      button { font-family: inherit; }
+      /* `hidden` must beat EVERY display rule below, or a hidden screen stays
+         rendered on top of the play field (the 2026-08-13 shelf bug, which came
+         back on 2026-08-14 because `#shelf { display: flex }` is an ID selector
+         — specificity 1-0-0 — and the old `.screen[hidden]` rule was only 0-2-0).
+         `[hidden]` with !important is the one form nothing in this file can
+         outrank, so a screen given the attribute is always actually gone. */
+      [hidden] { display: none !important; }
+
+      /* ---- menu screens: opaque, themed, never showing the play field ---- */
+      .screen {
+        position: absolute;
+        inset: 0;
+        overflow-y: auto;
+        background: var(--screen-bg);
+        z-index: 4;
+      }
+
+      /* ---- glass panel base (Frutiger Aero, matching the site shell) ---- */
+      .panel, .card, .guide-block, .toggle-btn {
+        background: var(--glass);
+        border: 1px solid var(--glass-border);
+        border-radius: 22px;
+        box-shadow: 0 10px 30px var(--shadow), inset 0 1px 0 rgba(255,255,255,0.25);
+        backdrop-filter: blur(8px);
+      }
+
+      /* ---- big glossy buttons ---- */
+      .glossy {
+        border: none;
+        border-radius: 999px;
+        padding: 16px 26px;
+        font-size: 18px;
+        font-weight: 800;
+        color: #fff;
+        background: linear-gradient(160deg, #19c4e8, #00a2c9);
+        box-shadow: 0 8px 22px rgba(0, 162, 201, 0.4), inset 0 1px 0 rgba(255,255,255,0.5);
+        cursor: pointer;
+        min-height: 56px;
+      }
+      .glossy.primary { background: linear-gradient(160deg, #ff9ecb, #ff5fa2); box-shadow: 0 8px 22px rgba(255, 95, 162, 0.45), inset 0 1px 0 rgba(255,255,255,0.6); }
+      .glossy:active, .toggle-btn:active, .soft-btn:active { transform: scale(0.97); }
+      .glossy:focus-visible, .toggle-btn:focus-visible, .soft-btn:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+
+      .soft-btn {
+        border: 1px solid var(--glass-border);
+        border-radius: 999px;
+        padding: 8px 16px;
+        font-size: 15px;
+        font-weight: 700;
+        color: var(--ink);
+        background: var(--glass-soft);
+        box-shadow: 0 4px 12px var(--shadow);
+        cursor: pointer;
+        min-height: 44px;
+      }
+
+      /* ---- main menu ---- */
+      #menu { display: flex; align-items: center; justify-content: center; }
+      #menu-inner {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 16px;
+        width: min(320px, calc(100% - 48px));
+        padding: 32px 0;
+      }
+      #menu-title {
+        margin: 0;
+        font-size: 46px;
+        font-weight: 900;
+        color: var(--ink);
+        letter-spacing: -0.5px;
+        text-shadow: 0 3px 14px rgba(255,255,255,0.55);
+      }
+      #menu-subtitle { margin: 0 0 10px; font-size: 18px; font-weight: 600; color: var(--ink-soft); }
+      #menu-inner .glossy { width: 100%; }
+
+      /* ---- guide & settings share a column ---- */
+      .inner-panel {
+        width: min(560px, calc(100% - 32px));
+        margin: 0 auto;
+        padding: 28px 0 48px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        align-items: stretch;
+      }
+      .inner-panel h1 {
+        text-align: center;
+        color: var(--ink);
+        margin: 6px 0 4px;
+        font-size: 26px;
+      }
+      .guide-block {
+        padding: 16px 20px;
+        color: var(--ink);
+      }
+      .guide-block h2 { margin: 0 0 6px; font-size: 17px; }
+      .guide-block p { margin: 4px 0; font-size: 15px; line-height: 1.45; color: var(--ink-soft); }
+      .inner-panel p {
+        margin: 0;
+        font-size: 15px;
+        line-height: 1.5;
+        color: var(--ink-soft);
+        text-align: center;
+      }
+      #import-meta {
+        font-weight: 700;
+        color: var(--ink);
+        font-variant-numeric: tabular-nums;
+      }
+      .toggle-btn {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 14px;
+        padding: 14px 20px;
+        font-size: 17px;
+        font-weight: 700;
+        color: var(--ink);
+        cursor: pointer;
+        min-height: 52px;
+      }
+      /* A real switch: the state is aria-pressed, and this draws it. The old
+         version appended a '✓' to the label, which assistive tech never saw and
+         which changed the button's accessible name on every press. */
+      .toggle-switch {
+        flex: none;
+        width: 52px;
+        height: 30px;
+        border-radius: 999px;
+        background: rgba(125, 149, 166, 0.32);
+        box-shadow: inset 0 2px 5px rgba(0,0,0,0.18);
+        position: relative;
+        transition: background 0.16s ease;
+      }
+      .toggle-switch > span {
+        position: absolute;
+        top: 3px; left: 3px;
+        width: 24px; height: 24px;
+        border-radius: 50%;
+        background: linear-gradient(160deg, #ffffff, #e3eef5);
+        box-shadow: 0 2px 6px rgba(0,0,0,0.28);
+        transition: transform 0.16s ease;
+      }
+      .toggle-btn[aria-pressed='true'] .toggle-switch {
+        background: linear-gradient(160deg, #19c4e8, #00a2c9);
+      }
+      .toggle-btn[aria-pressed='true'] .toggle-switch > span { transform: translateX(22px); }
+      @media (prefers-reduced-motion: reduce) {
+        .toggle-switch, .toggle-switch > span { transition: none; }
+      }
+
+      /* ---- HUD (during play) ---- */
+      #hud {
+        position: absolute;
+        top: 0; left: 0; right: 0;
+        display: flex;
+        gap: 10px;
+        padding: 12px;
+        z-index: 5;
+      }
+      #hud button {
+        border: none;
+        border-radius: 999px;
+        padding: 8px 16px;
+        font-size: 15px;
+        font-weight: 600;
+        color: #0a4a66;
+        background: rgba(255,255,255,0.85);
+        box-shadow: 0 4px 14px rgba(30, 90, 130, 0.2);
+        cursor: pointer;
+        min-height: 44px;
+      }
+      #hud button:active { transform: scale(0.96); }
+
+      /* ---- shelf ---- */
+      #shelf {
+        padding: 20px 16px 40px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        align-items: center;
+      }
+      /* 1fr auto 1fr keeps the title centred on the screen with only a Back button
+         beside it — the star pill used to balance the right column, and it now lives
+         in the progress row below. */
+      #shelf-topbar {
+        display: grid;
+        grid-template-columns: 1fr auto 1fr;
+        align-items: center;
+        gap: 10px;
+        width: min(920px, 100%);
+      }
+      #btn-shelf-back { justify-self: start; }
+      #shelf-title {
+        margin: 0;
+        text-align: center;
+        font-size: 28px;
+        font-weight: 800;
+        color: var(--ink);
+        text-shadow: 0 2px 8px rgba(255,255,255,0.5);
+      }
+      .shelf-stars {
+        margin: 0;
+        font-size: 18px;
+        font-weight: 700;
+        color: #b8860b;
+        background: var(--glass-soft);
+        border-radius: 999px;
+        padding: 6px 16px;
+        box-shadow: 0 4px 14px var(--shadow);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      /* The star progress bar. A bare "★ 12" said nothing about how far the next
+         unlock was; this shows all three milestones at once. The fill is the same
+         #ffe28a→#ffb52e gradient as `.star-dot.on` below, so the bar and the stars on
+         the cards read as the same currency. The count stays — a kid reads the number
+         first and the bar second. Grid, not flex: the count and the track hold one
+         line at any width and the caption drops to its own row underneath. */
+      #shelf-progress {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        align-items: center;
+        gap: 4px 12px;
+        width: min(920px, 100%);
+      }
+      .progress-body { position: relative; min-width: 0; }
+      .progress-track {
+        position: relative;
+        height: 14px;
+        border-radius: 999px;
+        background: var(--glass-soft);
+        box-shadow: 0 4px 14px var(--shadow), inset 0 1px 3px rgba(0,0,0,0.12);
+        overflow: hidden;
+      }
+      .progress-fill {
+        position: absolute;
+        left: 0; top: 0; bottom: 0;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #ffe28a, #ffb52e);
+      }
+      /* A notch is where a tier opens. The last one sits at 100%, so dom.ts anchors
+         that one to the right edge — centred on 100% it would be half outside. */
+      .progress-notch {
+        position: absolute;
+        top: 3px; bottom: 3px;
+        width: 2px;
+        border-radius: 1px;
+        background: var(--ink);
+        opacity: 0.34;
+      }
+      .progress-scale {
+        position: relative;
+        height: 14px;
+        margin-top: 3px;
+        font-size: 11px;
+        font-weight: 700;
+        color: var(--ink-soft);
+        font-variant-numeric: tabular-nums;
+      }
+      .progress-scale span { position: absolute; top: 0; }
+      #shelf-progress-caption {
+        grid-column: 1 / -1;
+        margin: 0;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--ink-soft);
+      }
+      #cards {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+        gap: 14px;
+        width: min(920px, 100%);
+      }
+      .card {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        align-items: flex-start;
+        padding: 0 0 14px;
+        min-height: 96px;
+        cursor: pointer;
+        text-align: left;
+        color: var(--ink);
+        overflow: hidden;
+        transition: transform 0.08s ease, box-shadow 0.12s ease;
+      }
+      .card > :not(.card-art):not(.lock):not(.card-del) { margin-left: 18px; margin-right: 18px; }
+      .card:active { transform: scale(0.97); }
+      .card:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 14px 34px var(--shadow); }
+      .card:focus-visible { outline: 3px solid var(--accent, #00b8d9); outline-offset: 2px; }
+      /* The card's art: a band of the song's own mood colours, so the shelf reads
+         as a wall of songs rather than a list of names. Gradients only — the game
+         ships zero asset files (design doc §9). */
+      .card-art {
+        display: block;
+        width: 100%;
+        height: 54px;
+        margin-bottom: 8px;
+        background:
+          radial-gradient(circle at 18% 130%, var(--warm, #ffd35e) 0%, transparent 42%),
+          radial-gradient(circle at 78% -30%, #ffffff 0%, transparent 46%),
+          linear-gradient(115deg, var(--accent, #00b8d9), var(--deep, #0a6f9e));
+        box-shadow: inset 0 -1px 0 rgba(255,255,255,0.4);
+      }
+      .card-title { font-size: 17px; font-weight: 700; }
+      .card-composer {
+        font-size: 12.5px;
+        font-weight: 600;
+        opacity: 0.72;
+        margin-top: -2px;
+      }
+      /* Era sections break the grid: a full-width heading that says what changed in
+         the music, then the pieces from that period. Scrolling down is moving
+         forward in time. Reading any of it is optional — the cards play regardless. */
+      .era-header {
+        grid-column: 1 / -1;
+        padding: 22px 4px 2px;
+      }
+      .era-header h1, .era-header h2 {
+        margin: 0 0 4px;
+        font-size: 21px;
+        font-weight: 800;
+        color: var(--ink);
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+      }
+      .era-dates {
+        font-size: 13px;
+        font-weight: 600;
+        opacity: 0.6;
+        font-variant-numeric: tabular-nums;
+      }
+      .era-header p {
+        margin: 0;
+        font-size: 13.5px;
+        line-height: 1.5;
+        color: var(--ink-soft);
+        max-width: 62ch;
+      }
+      .card-hint { font-size: 13px; opacity: 0.75; }
+      .card-meta {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 12px;
+        font-weight: 600;
+        opacity: 0.7;
+        font-variant-numeric: tabular-nums;
+      }
+      .diff-dots { display: flex; gap: 3px; }
+      .diff-dot {
+        width: 6px; height: 6px;
+        border-radius: 50%;
+        background: currentColor;
+        opacity: 0.28;
+      }
+      .diff-dot.on { opacity: 1; }
+      .card-stars { display: flex; gap: 5px; }
+      .star-dot {
+        width: 15px; height: 15px;
+        border-radius: 50%;
+        background: rgba(120, 150, 170, 0.25);
+        box-shadow: inset 0 1px 2px rgba(0,0,0,0.1);
+      }
+      .star-dot.on {
+        background: radial-gradient(circle at 35% 30%, #ffe28a, #ffb52e);
+        box-shadow: 0 1px 4px rgba(255, 181, 46, 0.55);
+      }
+      .card.locked {
+        cursor: default;
+        opacity: 0.92;
+      }
+      /* A locked card keeps its shape but loses its colour — the art greys out, so
+         "not yet" is visible from across the shelf without reading anything. */
+      .card.locked .card-art { filter: grayscale(1); opacity: 0.5; }
+      .card.locked:hover { transform: none; box-shadow: 0 10px 30px var(--shadow); }
+      .card.locked .card-title { color: var(--ink-soft); }
+      .lock {
+        position: absolute;
+        right: 16px; top: 14px;
+        width: 22px; height: 17px;
+        border-radius: 4px;
+        background: linear-gradient(160deg, #c6d2d8, #93a4ad);
+        box-shadow: inset 0 2px 0 rgba(255,255,255,0.5);
+      }
+      /* The shackle. `box-sizing: border-box` so the 3px border counts INSIDE the
+         width — without it the arch was 14+3+3 = 20px wide sitting at x=4, i.e. 3px
+         right of centre in a 22px body and 2px over its right edge. 16px wide at
+         left:3px is centred; height 12px at top:-12px seats it on the body's top
+         edge instead of hovering over it. */
+      .lock::before {
+        content: '';
+        position: absolute;
+        box-sizing: border-box;
+        left: 3px; top: -12px;
+        width: 16px; height: 12px;
+        border: 3px solid #93a4ad;
+        border-bottom: none;
+        border-radius: 999px 999px 0 0;
+      }
+      .card.locked { position: relative; }
+      .import-card {
+        border-top-color: #ff7eb3;
+        justify-content: center;
+        align-items: center;
+        background: linear-gradient(160deg, rgba(255,230,242,0.95), rgba(255,255,255,0.8));
+      }
+      .import-glyph {
+        width: 46px; height: 46px;
+        border-radius: 50%;
+        background: radial-gradient(circle at 35% 30%, #ffa8cd, #ff5fa2);
+        position: relative;
+        box-shadow: 0 4px 12px rgba(255, 95, 162, 0.4);
+      }
+      .import-glyph::before, .import-glyph::after {
+        content: '';
+        position: absolute;
+        left: 50%; top: 50%;
+        transform: translate(-50%, -50%);
+        background: #fff;
+        border-radius: 3px;
+      }
+      .import-glyph::before { width: 20px; height: 5px; }
+      .import-glyph::after { width: 5px; height: 20px; }
+      .your-songs {
+        grid-column: 1 / -1;
+        margin: 6px 0 -4px;
+        font-size: 15px;
+        font-weight: 700;
+        color: var(--ink-soft);
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+      }
+      .card-del {
+        position: absolute;
+        right: 10px; top: 10px;
+        width: 26px; height: 26px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 50%;
+        font-size: 12px;
+        font-weight: 700;
+        background: rgba(255, 95, 140, 0.16);
+        color: var(--ink-soft);
+      }
+      .card-del:hover { background: rgba(255, 95, 140, 0.32); }
+      .card-del.armed {
+        width: auto;
+        padding: 0 10px;
+        border-radius: 999px;
+        background: #ff5f8c;
+        color: #fff;
+      }
+      .card { position: relative; }
+
+      /* ---- overlays ---- */
+      /* Grid + `margin: auto` rather than flex centring: the results panel grew a
+         composer paragraph, and a flex-centred panel taller than the screen overflows
+         in BOTH directions — the top, and the buttons, become unreachable. This
+         centres while it fits and scrolls when it does not. */
+      .overlay {
+        position: absolute;
+        inset: 0;
+        z-index: 10;
+        display: grid;
+        /* A definite row, so the panel's `max-height: 100%` has something to resolve
+           against — an auto row is sized BY the panel, so the cap did nothing.
+           `safe center` centres while it fits and falls back to the top when it does
+           not, which keeps the top of a too-tall panel reachable by scrolling. */
+        grid-template-rows: minmax(0, 1fr);
+        justify-items: center;
+        align-items: safe center;
+        overflow-y: auto;
+        background: var(--overlay-bg);
+        backdrop-filter: blur(2px);
+        padding: 20px;
+      }
+      .panel {
+        /* border-box so `max-height` below caps what you SEE: with content-box the
+           panel came out 54px taller than its cap (26+26 padding + 2 border) and the
+           buttons still fell off a phone. The width is written as the old 340px
+           content plus that padding, so the panel looks exactly as it did — and on a
+           320px-wide overlay it now fits instead of overflowing by 60px. */
+        box-sizing: border-box;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        padding: 26px 30px;
+        width: min(402px, 100%);
+        align-items: stretch;
+        color: var(--ink);
+      }
+      .panel button {
+        border: none;
+        border-radius: 16px;
+        padding: 14px 20px;
+        font-size: 17px;
+        font-weight: 700;
+        color: #fff;
+        background: linear-gradient(160deg, #19c4e8, #00a2c9);
+        box-shadow: 0 6px 18px rgba(0, 162, 201, 0.35), inset 0 1px 0 rgba(255,255,255,0.4);
+        cursor: pointer;
+        min-height: 52px;
+      }
+      .panel button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+      .panel button:active { transform: scale(0.97); }
+      #results-song {
+        margin: 0; text-align: center;
+        font-size: 19px; font-weight: 800;
+        color: var(--ink);
+      }
+      #results-stars { display: flex; gap: 12px; justify-content: center; padding: 6px 0; }
+      #results-stars .star-dot {
+        width: 40px; height: 40px;
+        transition: transform 0.22s cubic-bezier(0.2, 1.5, 0.4, 1);
+      }
+      /* Each star lands with a little overshoot as it is awarded (dom.ts staggers
+         the class). Reduced motion adds `on` without `pop`, so they simply appear. */
+      #results-stars .star-dot.pop { animation: star-pop 0.4s cubic-bezier(0.2, 1.5, 0.4, 1); }
+      @keyframes star-pop {
+        0%   { transform: scale(0.3); }
+        60%  { transform: scale(1.18); }
+        100% { transform: scale(1); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #results-stars .star-dot, #results-stars .star-dot.pop { animation: none; transition: none; }
+      }
+      #results-newbest {
+        margin: 0; text-align: center;
+        font-size: 20px; font-weight: 800;
+        color: #b8860b;
+      }
+      #results-score, #results-breakdown, #results-accuracy {
+        margin: 0; text-align: center;
+        font-size: 16px;
+        color: var(--ink);
+      }
+      #results-score { font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; }
+      #results-accuracy {
+        font-size: 30px; font-weight: 900;
+        color: var(--ink);
+        font-variant-numeric: tabular-nums;
+        line-height: 1.1;
+      }
+      #results-breakdown { opacity: 0.8; }
+      /* The composer note. Deliberately quiet and below the numbers: a kid who
+         wants to hit "Again" never has to read past it, and focus goes to the
+         button, not here. */
+      #results-note {
+        margin: 2px 0 0;
+        padding: 12px 14px;
+        border-radius: 14px;
+        background: rgba(125, 160, 185, 0.14);
+        border: 1px solid var(--glass-border);
+      }
+      #results-note[hidden] { display: none; }
+      #results-note p { margin: 0; text-align: center; color: var(--ink); }
+      #results-note-who {
+        font-size: 13px;
+        font-weight: 800;
+        opacity: 0.85;
+        font-variant-numeric: tabular-nums;
+      }
+      #results-note-fact {
+        margin-top: 5px !important;
+        font-size: 13px;
+        line-height: 1.5;
+        opacity: 0.78;
+      }
+      /* The composer's life, under the one-line fact. It is the ONE part of the
+         results panel allowed to give way: the panel is capped at the overlay's
+         height, everything else keeps its natural size (`flex: none`), and the bio
+         takes what is left and scrolls inside itself. Measured at 360×640, where the
+         longest Spanish biography would otherwise have pushed "Canciones" 40px below
+         the bottom of the screen. */
+      #results-overlay .panel { max-height: 100%; }
+      #results-overlay .panel > :not(#results-note) { flex: none; }
+      #results-note {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        overflow: hidden;
+      }
+      #results-note-bio {
+        margin-top: 8px !important;
+        flex: 1 1 auto;
+        /* A floor of about four lines: squeezed to nothing it is not a biography,
+           it is a 9px sliver (measured at 360×640 before the short-screen rules
+           below clawed the space back from the panel's own padding and gaps). */
+        min-height: 4.2em;
+        max-height: 21vh;
+        overflow-y: auto;
+        padding-top: 8px;
+        border-top: 1px solid rgba(125, 160, 185, 0.3);
+        font-size: 12.5px;
+        line-height: 1.5;
+        opacity: 0.72;
+        text-align: left !important;
+        overscroll-behavior: contain;
+      }
+
+      /* A phone in portrait has about 640px of height, and the results panel filled
+         almost all of it before the composer paragraph was added. Rather than let the
+         paragraph win or lose that fight, the panel gets tighter on short screens —
+         smaller stars, less padding, smaller gaps — which is where the room for it
+         comes from. Everything here is spacing; nothing is removed. */
+      @media (max-height: 700px) {
+        .panel { gap: 8px; padding: 16px 22px; }
+        .panel button { min-height: 46px; padding: 11px 20px; }
+        #results-stars { gap: 10px; padding: 2px 0; }
+        #results-stars .star-dot { width: 28px; height: 28px; }
+        #results-accuracy { font-size: 25px; }
+        #results-score { font-size: 18px; }
+        #results-note { padding: 10px 12px; }
+      }
+
+      /* ---- toast ---- */
+      #toast {
+        position: absolute;
+        bottom: 40px; left: 50%;
+        transform: translateX(-50%);
+        z-index: 20;
+        background: var(--toast-bg);
+        color: var(--toast-ink);
+        padding: 12px 22px;
+        border-radius: 999px;
+        font-size: 15px;
+        font-weight: 600;
+        box-shadow: 0 8px 24px var(--shadow);
+      }
+
+      @media (max-width: 640px) {
+        #cards { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+        #shelf-title { font-size: 22px; }
+        /* The count and the bar keep their one line at phone widths; only the
+           caption wraps. Checked at 360px, where the shelf grid is one column. */
+        #shelf-progress { gap: 4px 8px; }
+        .shelf-stars { font-size: 16px; padding: 5px 12px; }
+        #shelf-progress-caption { font-size: 12.5px; }
+      }
+    </style>
+    <script>
+      // Apply the saved theme before first paint, so a dark-mode kid never sees a
+      // flash of the light screen. The controller re-applies it at boot anyway.
+      try {
+        var s = JSON.parse(localStorage.getItem('tunetap.settings') || 'null');
+        var dark = s && typeof s.dark === 'boolean'
+          ? s.dark
+          : window.matchMedia('(prefers-color-scheme: dark)').matches;
+        if (dark) document.documentElement.dataset.theme = 'dark';
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
